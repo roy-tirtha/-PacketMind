@@ -1,27 +1,15 @@
 # Agent handoff
 
-PacketMind lives at `/Users/someone/Developer/university_projects/ PacketMind` (note the leading space in the directory name). The GitHub remote is `https://github.com/roy-tirtha/-PacketMind.git`.
+Workspace: `/Users/someone/Developer/university_projects/ PacketMind` (leading space). Remote: `https://github.com/roy-tirtha/-PacketMind.git`. Git metadata is in ignored `.packetmind-git/`; run `git --git-dir=.packetmind-git --work-tree=. <command>` at the root. Follow [AGENTS.md](AGENTS.md) for commit, push, and SHA verification.
 
-## Current State
+## Current implementation
 
-- Read `PROJECT_STATUS.md` for completed visual engineering work and pending backend/ML items.
-- **Frontend (`frontend/src/`)**:
-  - `data.ts`: Deterministic topology (`devices`, including `Edge gateway` and `Core switch`), five normal & malicious `scenarios`, `computeFlowFeatures()`, `simulateFlowClassification()` (deterministic educational scorer), and `referenceBenchmarkModels` (`provenance: 'synthetic-reference'`).
-  - `NetworkScene.tsx`: Three.js WebGL 3D network laboratory with procedural cel/ink-outlined hardware, curved links, classified packet meshes, raycast + projected 2D HTML pill selection, orbit/zoom/reset/top-down/focus/speed/pause controls, and M1 optimizations.
-  - `Visualizations.tsx`: Interactive 2D SVG components (`TrafficDistributionViz`, `LearningLabView`, `ClassifySandboxView`, `TrainingLabView`, `ModelComparisonView`, `ReportsProvenanceView`).
-  - `App.tsx` & `styles.css`: Full multi-route navigation, Device/Packet Inspector, and responsive layouts verified at `1440×900`, `768×1024`, and `375×812`.
-  - All workspace ML routes (`#classify`, `#training`, `#compare`, `#reports`) explicitly distinguish synthetic reference/sandbox visuals from real backend ML measurements (no fake measurements are claimed).
-- **Backend (`backend/`)**: Still exposes only `GET /api/health` (`backend/app/main.py`).
+The original 3D React/Three.js network laboratory and educational simulations are preserved. `frontend/src/RealML.tsx` adds connected training, explorer, classifier, measured comparison, and reports. `frontend/src/api.ts` holds typed client contracts. `backend/app/ml.py` handles the bounded CIC-IDS2017 dataset, validation, deduplication, leakage checks, three scikit-learn pipelines, model evaluation/artifacts/inference. `backend/app/main.py` and `schemas.py` serve typed API routes; a Vite production build is served from FastAPI. See README for setup and DATASET for provenance and evaluation limits.
 
-## Next Milestone Guidance
+Pinned CSV: `data/raw/Friday-WorkingHours-Afternoon-DDos.pcap_ISCX.csv` is ignored by Git. Fetch/verify with `backend/.venv/bin/python backend/scripts/download_dataset.py`. It is 77,123,859 bytes with SHA-256 `6ff1580f5f81c0ae28a26f7631721018577f5f7c5e0feac28b795fcfe7b411ee`. Local artifacts are ignored under `backend/artifacts/`. A seed-42, 10,000-per-class real experiment completed; 16,000/4,000 train/test, no exact vector overlap. Inspect `/api/experiments/latest` for exact metrics and latest experiment ID. Timing values vary.
 
-1. Research and document a compact, reproducible public labelled flow dataset suitable for M1 8 GB RAM.
-2. Implement backend dataset validation, deduplication, leakage-safe train/val/test splitting before scaler/encoder fitting, model training (`LogisticRegression`, `DecisionTreeClassifier`, `RandomForestClassifier`), confusion matrix & ROC evaluation, and artifact provenance serialization.
-3. Wire FastAPI endpoints to replace the synthetic reference/sandbox data in `#classify`, `#training`, `#compare`, and `#reports` only when real measured runs complete, preserving the existing demo mode clearly.
+## Verification and next work
 
-## Git & Tooling Notes
+Run `cd frontend && npm run typecheck && npm run lint && npm test && npm run build`; `cd backend && PYTHONPATH=. .venv/bin/python -m pytest -q`. Start `cd backend && .venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000`. The API is documented at `/docs`. Browser checks in this phase used Chrome DevTools, not Playwright. Browser verified actual dataset browsing, selected-row classification, measured metrics/matrix interactions, report details, and 3D network appearance/control at desktop and laptop widths.
 
-- This environment restricts writing `.git` at the root, so Git metadata lives in ignored `.packetmind-git/`. Always run Git commands from the project root using:
-  `git --git-dir=.packetmind-git --work-tree=. <command>`
-- Before committing/pushing, verify `git status`, inspect diffs for secrets, run `cd frontend && npm run typecheck && npm run lint && npm test && npm run build`, push to `origin main`, and independently verify the remote commit SHA (`git ls-remote origin main`).
-- Do not overwrite concurrent changes if another session is active.
+Next research priority: evaluate on a held-out capture/day with compatible features and inspect attack-generalization. Current high scores are limited to one Friday DDoS capture. Multiclass labels and independent validation are still open. Do not relabel demo “Suspicious” as a trained class or present same-capture metrics as production accuracy.

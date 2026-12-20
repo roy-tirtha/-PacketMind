@@ -643,7 +643,7 @@ export function ClassifySandboxView({ scenario }: { scenario: Scenario }) {
           </label>
           <label>
             <span><span>Destination port</span><strong>:{port}</strong></span>
-            <select value={port} onChange={e => setPort(Number(e.target.value))}>
+            <select name="sandbox-destination-port" value={port} onChange={e => setPort(Number(e.target.value))}>
               <option value={443}>443 (HTTPS)</option>
               <option value={80}>80 (HTTP)</option>
               <option value={53}>53 (DNS)</option>
@@ -693,7 +693,7 @@ export function ClassifySandboxView({ scenario }: { scenario: Scenario }) {
           </svg>
 
           <p className="sandbox-disclaimer">
-            <SlidersHorizontal size={14} /> Deterministic educational scoring preview. Connect the scikit-learn backend pipeline for real trained inference.
+            <SlidersHorizontal size={14} /> Deterministic educational scoring preview. Use the trained model panel above for real inference.
           </p>
         </div>
       </div>
@@ -732,7 +732,7 @@ export function TrainingLabView() {
       <div className="panel">
         <div className="panel-title">
           <span>DATASET SPLIT &amp; LEAKAGE-GUARD SIMULATOR</span>
-          <span>PLANNED PIPELINE</span>
+          <span>ILLUSTRATIVE PIPELINE</span>
         </div>
         <div className="training-controls-row">
           <label>

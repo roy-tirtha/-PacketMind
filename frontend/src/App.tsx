@@ -23,11 +23,10 @@ import NetworkScene from './NetworkScene'
 import {
   ClassifySandboxView,
   LearningLabView,
-  ModelComparisonView,
-  ReportsProvenanceView,
   TrafficDistributionViz,
   TrainingLabView,
 } from './Visualizations'
+import { MeasuredComparisonPanel, RealClassifyPanel, RealDatasetExplorer, RealReportsPanel, RealTrainingPanel } from './RealML'
 import {
   computeFlowFeatures,
   deviceById,
@@ -68,7 +67,7 @@ function Header({ page, setMobileOpen }: { page: Page; setMobileOpen: (open: boo
       </div>
       <div className="topbar-right">
         <span className="demo-pill">
-          <span /> DEMO ENVIRONMENT
+          <span /> DEMO + DATA LAB
         </span>
         <a
           className="github-link"
@@ -136,7 +135,7 @@ function Sidebar({
         </div>
         <div className="sidebar-footer">
           <div className="version-label">
-            <span className="version-dot" /> 3D LAB v0.2
+            <span className="version-dot" /> 3D + ML LAB v0.3
           </div>
           <p>Scientific visualization for traffic flows and transparent ML pipelines.</p>
         </div>
@@ -253,7 +252,7 @@ function SelectionPanel({
       </div>
       <div className="fact-list">
         <div>
-          <span>CLASSIFICATION</span>
+          <span>DEMO STATE</span>
           <strong className={`class-text-${flow.classification.toLowerCase()}`}>{flow.classification}</strong>
         </div>
         <div>
@@ -281,8 +280,9 @@ function SelectionPanel({
       </div>
       <div className="inspector-note">
         <CircleHelp size={16} />
-        <span>Demo scenario label ({flow.category}) for interactive 3D inspection, not a trained ML verdict.</span>
+        <span>Demo scenario label ({flow.category}), not a trained ML verdict. Suspicious means review/uncertainty here. These flows lack the directional counters required by the trained model.</span>
       </div>
+      <a className="inspector-ml-link" href="#classify">Classify a real dataset flow <ArrowRight size={15} /></a>
     </div>
   )
 }
@@ -402,6 +402,7 @@ function NetworkPage({
 }
 
 function ExplorerPage({ scenario }: { scenario: (typeof scenarios)[number] }) {
+  const [dataMode, setDataMode] = useState<'demo' | 'real'>('demo')
   const [query, setQuery] = useState('')
   const [protocol, setProtocol] = useState('All protocols')
   const [classFilter, setClassFilter] = useState<'All' | TrafficClassification>('All')
@@ -430,6 +431,8 @@ function ExplorerPage({ scenario }: { scenario: (typeof scenarios)[number] }) {
   const active = flows.find(flow => flow.id === selected) ?? flows[0] ?? null
   const activeFeatures = useMemo(() => (active ? computeFlowFeatures(active) : null), [active])
 
+  if (dataMode === 'real') return <div className="page-content section-page"><div className="eyebrow"><span className="eyebrow-line" /> DATASET RECORDS / 02</div><h1>Traffic <em>explorer.</em></h1><p className="section-intro">Inspect validated flow records from the selected CSV dataset. Source labels are shown separately from trained predictions.</p><div className="data-mode-switch" role="group" aria-label="Traffic data source"><button onClick={() => setDataMode('demo')}>3D demo traffic</button><button className="active" onClick={() => setDataMode('real')}>Actual dataset</button></div><RealDatasetExplorer /></div>
+
   return (
     <div className="page-content section-page">
       <div className="eyebrow">
@@ -441,6 +444,7 @@ function ExplorerPage({ scenario }: { scenario: (typeof scenarios)[number] }) {
       <p className="section-intro">
         Inspect flow records, filter by traffic classification or protocol, and explore byte-volume versus flow-count distributions.
       </p>
+      <div className="data-mode-switch" role="group" aria-label="Traffic data source"><button className="active" onClick={() => setDataMode('demo')}>3D demo traffic</button><button onClick={() => setDataMode('real')}>Actual dataset</button></div>
 
       <div className="section-banner">
         <Activity size={18} /> {scenario.label} · {scenario.flows.length} illustrative flows
@@ -587,24 +591,24 @@ function LearningPage({ scenario }: { scenario: (typeof scenarios)[number] }) {
 function WorkspacePage({ page, scenario }: { page: 'classify' | 'training' | 'compare' | 'reports'; scenario: (typeof scenarios)[number] }) {
   const headings: Record<typeof page, { eyebrow: string; title: string; intro: string }> = {
     classify: {
-      eyebrow: 'SANDBOX / FEATURE INFERENCE',
+      eyebrow: 'REAL INFERENCE / FEATURE SANDBOX',
       title: 'Classify a network flow',
-      intro: 'Adjust flow properties or load a scenario record to inspect how a deterministic scoring model weighs SYN ratio, packet rate, and port profile. No trained backend model is connected yet.',
+      intro: 'Use a trained model to classify real flow features, or explore the separate educational feature sandbox below.',
     },
     training: {
-      eyebrow: 'WORKFLOW / DATASET PROCESSING',
+      eyebrow: 'REAL TRAINING / DATASET PROCESSING',
       title: 'Train with traceable data',
-      intro: 'Configure split ratios and inspect every leakage-guard stage in the planned scikit-learn pipeline before connecting a real dataset.',
+      intro: 'Validate a dataset and train Logistic Regression, Decision Tree, and Random Forest on one held-out split.',
     },
     compare: {
-      eyebrow: 'EVALUATION / BENCHMARK LAB',
+      eyebrow: 'MEASURED EVALUATION / BENCHMARK LAB',
       title: 'Compare measured models',
-      intro: 'No illustrative metrics are presented as measurements. Explore the interactive comparison chart and confusion matrix layout using synthetic reference numbers while backend training is pending.',
+      intro: 'Compare actual held-out results from all three models. No illustrative metrics are presented as measurements.',
     },
     reports: {
-      eyebrow: 'PROVENANCE / THRESHOLD ANALYSIS',
+      eyebrow: 'PROVENANCE / REPRODUCIBLE RESULTS',
       title: 'Results you can reproduce',
-      intro: 'Explore operating threshold trade-offs and inspect the immutable provenance schema that every backend experiment run will emit.',
+      intro: 'Inspect dataset identity, split details, measured outcomes, limitations, and export a machine-readable report.',
     },
   }
 
@@ -618,16 +622,16 @@ function WorkspacePage({ page, scenario }: { page: 'classify' | 'training' | 'co
       <h1>{meta.title}</h1>
       <p className="section-intro">{meta.intro}</p>
       <div className="section-banner honest-banner">
-        <ShieldCheck size={18} /> Backend ML pipeline pending — visualizations below use deterministic sandbox / synthetic reference data only.
+        <ShieldCheck size={18} /> Trained results are labelled as measured; the 3D scene and educational sandbox remain illustrative.
         <a href="#network">
           Back to 3D lab <ArrowRight size={15} />
         </a>
       </div>
 
-      {page === 'classify' && <ClassifySandboxView scenario={scenario} />}
-      {page === 'training' && <TrainingLabView />}
-      {page === 'compare' && <ModelComparisonView />}
-      {page === 'reports' && <ReportsProvenanceView />}
+      {page === 'classify' && <><RealClassifyPanel /><div className="educational-divider">ILLUSTRATIVE LEARNING SANDBOX · NOT A TRAINED MODEL</div><ClassifySandboxView scenario={scenario} /></>}
+      {page === 'training' && <><RealTrainingPanel /><div className="educational-divider">EDUCATIONAL SPLIT SIMULATOR · NOT THE ACTUAL TRAINING JOB</div><TrainingLabView /></>}
+      {page === 'compare' && <MeasuredComparisonPanel />}
+      {page === 'reports' && <RealReportsPanel />}
     </div>
   )
 }

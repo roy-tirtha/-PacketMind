@@ -1,26 +1,23 @@
 # Project status
 
-## Interactive Visual Engineering Milestone
+## Completed
 
-- **3D Network Laboratory (`frontend/src/NetworkScene.tsx`)**: Upgraded from 2D SVG to an interactive Three.js WebGL hardware laboratory featuring procedural cel/ink-outlined 3D models for Router (`Edge gateway`), Layer-2 Switch (`Core switch`), Servers (`Web server`, `DNS resolver`), Workstation (`Analyst laptop`), IoT Sensor (`Sensor array`), and WAN Cloud (`Public network`).
-- **3D Interactions & Controls**: Implemented drag-to-orbit, scroll/button zoom, hover highlighting, click-to-inspect (both 3D raycasting and projected 2D callout pills), camera reset, top-down/isometric view toggle, turntable auto-rotate, focus-selected zoom, speed slider (`0.25x`–`2.5x`), pause/resume (actually freezes packet animation), traffic classification filter pills (`All` / `Normal` / `Suspicious` / `Malicious`), and five reproducible scenarios (`Campus morning`, `Service traffic`, `Sensor burst`, `Port scan & exfil`, `DDoS SYN flood`).
-- **M1 / Memory Optimizations**: Adaptive DPR (`<= 1.75`), zero React re-renders during `requestAnimationFrame`, baked soft contact shadows, automatic pause when hidden or off-screen, `prefers-reduced-motion` support, and full geometry/material/renderer disposal on unmount.
-- **Interactive 2D Visualizations (`frontend/src/Visualizations.tsx`)**:
-  - Traffic Explorer (`#explorer`): Interactive classification donut + protocol distribution bars (Flow count vs. Byte volume toggle, click-to-filter) and derived flow telemetry.
-  - Learning Lab (`#learn`): 5-stage synchronized pipeline walkthrough with interactive flow grouping, safe vs. leaky split comparison, live feature-extraction bars, model family diagrams, and confusion quadrants.
-  - Classify Sandbox (`#classify`): Interactive feature sliders and scenario presets driving a deterministic educational scorer with live SVG feature contribution bars.
-  - Training Lab (`#training`): Interactive dataset split/class-balance simulator and clickable 6-stage pipeline DAG.
-  - Model Comparison (`#compare`): Synthetic reference grouped metric chart and interactive clickable Confusion Matrix (`TN`, `FP`, `FN`, `TP`), explicitly marked as not measured.
-  - Results & Reports (`#reports`): Interactive ROC threshold slider and immutable experiment provenance manifest preview.
-- **Verification**:
-  - Fresh `npm install` completed with self-contained `frontend/node_modules` and `frontend/package-lock.json` (`three` + `@types/three`).
-  - `npm run typecheck`, `npm run lint` (5 source files), `npm test` (7/7 tests passing across `tests/data.test.ts` and `tests/render.test.tsx`), and `npm run build` passed.
-  - `python3 -m py_compile backend/app/main.py backend/tests/test_health.py` passed.
-  - Live browser verification on `http://127.0.0.1:4173/` across `1440×900`, `768×1024`, and `375×812` confirmed 0 console/page errors, working 3D orbit/zoom/pause/selection/filtering, working 2D visualizations, and clean responsive layouts.
+- Existing Three.js hardware laboratory, five animated demo traffic scenarios, camera/device/packet controls, and responsive scientific learning visualizations remain intact. Demo traffic and “Suspicious” review states are clearly separated from trained predictions.
+- CIC-IDS2017 Friday DDoS CSV chosen as a bounded, hash-verified 77,123,859-byte input. Validator handles schema/labels, missing and nonfinite values, negatives, conflicting labels, duplicate vectors, and source provenance. Raw data remains outside Git. See [DATASET.md](DATASET.md).
+- Three real scikit-learn pipelines: Logistic Regression, Decision Tree, Random Forest. One reproducible stratified split is shared across models; preprocessing fits on training only; exact feature-vector overlap is checked. Serialized local artifacts and experiment manifest reload after restart.
+- FastAPI dataset/upload/records, async training/status, models, single and batch JSON/CSV prediction, model metrics, experiment, and report endpoints use typed schemas and limits.
+- Frontend training, dataset explorer, manual/sample/CSV classification, measured model comparison (chart, matrix, importance), and report views connect to the API. Educational sandbox remains labelled as illustrative.
 
-## Pending
+## Latest local measured baseline
 
-- Research and select a real public labelled network flow dataset (including usage terms and Apple Silicon M1 8 GB memory fit).
-- Implement backend schema validation, deduplication, leakage-safe preprocessing/splitting, scikit-learn training (`LogisticRegression`, `DecisionTreeClassifier`, `RandomForestClassifier`), evaluation, and model serialization.
-- Connect `#classify`, `#training`, `#compare`, and `#reports` to real measured FastAPI backend endpoints and uploaded datasets while keeping synthetic demo/sandbox data clearly separated.
-- Minor cosmetic note: on macOS WebKit/Chromium, the native `<select>` caret can appear alongside the custom chevron icon inside `.scenario-picker`.
+CIC-IDS2017 Friday DDoS CSV; seed 42; 10,000 vectors per class; 16,000 training and 4,000 held-out rows; 0 exact feature-vector overlap. The latest local experiment is stored only in ignored `backend/artifacts/`. Accuracy / precision / recall / F1: Logistic Regression 0.9935 / 0.987648 / 0.9995 / 0.993539; Decision Tree 0.9985 / 0.999499 / 0.9975 / 0.998498; Random Forest 0.99975 / 1 / 0.9995 / 0.999750. These are same-capture random-row results and do not demonstrate out-of-capture detection.
+
+## Verified this phase
+
+Backend pytest, frontend typecheck/lint/Vitest/build, live HTTP dataset-to-report flow, and Chrome DevTools browser checks across 1440×900, 1280×800, and 1024×700 were run. The live UI displayed actual dataset rows, trained predictions, measured comparison and report provenance; 3D hardware and controls remained present. See final phase handoff for Git and test outcome.
+
+## Remaining
+
+- Independent capture or time-separated evaluation and calibrated probabilities are needed before claims beyond this single-capture DDoS baseline.
+- Multiclass attacks, broader uploaded schemas, persistent experiment history, and 3D flow inference would require additional labeled data and a full compatible feature vector.
+- Browser packet-mesh click was not retested in this phase because the moving target evaded direct DevTools click; the previous visual milestone tested packet selection.
