@@ -23,6 +23,8 @@ The model uses these numeric CICFlowMeter columns, in this order:
 
 `Destination Port` is displayed as explorer metadata but excluded from training. All other CSV columns are excluded from this baseline, including addresses, IDs, and potentially capture-specific fields. Selected nonfinite values become missing; a column with over 20% missing values is rejected. Imputation and logistic scaling are fit **only on the training partition**. Duplicate and contradictory vectors are removed before stratified sampling and splitting, and an exact feature-vector overlap guard checks both partitions.
 
+The source CSV repeats the excluded `Fwd Header Length` header. The loader rejects duplicate names among selected feature, label, and metadata columns while ignoring duplicate names in excluded source columns.
+
 Uploads are limited to 100 MiB and 500,000 rows, require the eight feature columns plus `Label`, and must have at least 20 usable examples per class. Accepted labels are `BENIGN`/`NORMAL` and `DDoS`/`MALICIOUS`. This baseline does not use other CIC-IDS2017 attack classes. Batch inference CSVs require exactly the eight feature headers, 1–100 rows, and at most 1 MiB.
 
 ## Evaluation limits

@@ -89,12 +89,13 @@ def load_dataset(path: Path, source_type: str = "uploaded", display_name: Option
     except (UnicodeDecodeError, StopIteration) as exc:
         raise DatasetError("CSV header is missing or invalid UTF-8.") from exc
     headers = [header.strip() for header in raw_headers]
-    if len(set(headers)) != len(headers):
-        raise DatasetError("CSV has duplicate column names after whitespace normalization.")
+    wanted = set(FEATURES + OPTIONAL_METADATA + (LABEL,))
+    selected_headers = [header for header in headers if header in wanted]
+    if len(set(selected_headers)) != len(selected_headers):
+        raise DatasetError("CSV has duplicate selected column names after whitespace normalization.")
     missing = sorted(set(FEATURES + (LABEL,)) - set(headers))
     if missing:
         raise DatasetError("CSV is missing required columns: " + ", ".join(missing))
-    wanted = set(FEATURES + OPTIONAL_METADATA + (LABEL,))
     try:
         frame = pd.read_csv(path, usecols=lambda header: header.strip() in wanted, nrows=MAX_ROWS + 1, low_memory=False)
     except (pd.errors.ParserError, UnicodeDecodeError) as exc:

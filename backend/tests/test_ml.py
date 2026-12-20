@@ -52,7 +52,7 @@ def test_validation_deduplicates_before_split_and_rejects_bad_schema(csv_path, t
         load_dataset(bad)
     duplicated_header = tmp_path / "duplicate_header.csv"
     duplicated_header.write_text(csv_path.read_text().replace("Flow Duration,", "Flow Duration,Flow Duration,", 1))
-    with pytest.raises(DatasetError, match="duplicate column names"):
+    with pytest.raises(DatasetError, match="duplicate selected column names"):
         load_dataset(duplicated_header)
     missing_label = tmp_path / "missing_label.csv"
     frame = pd.read_csv(csv_path)
