@@ -1,0 +1,15 @@
+node_modules/
+dist/
+coverage/
+.venv/
+__pycache__/
+.pytest_cache/
+.DS_Store
+.env
+.env.*
+!.env.example
+*.joblib
+*.pkl
+*.tsbuildinfo
+data/raw/
+.packetmind-git/
