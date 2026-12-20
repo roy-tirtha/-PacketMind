@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Activity, ArrowRight, Database, Download, FileUp, FlaskConical, ShieldCheck } from 'lucide-react'
-import { api, FEATURES, type DatasetInfo, type DatasetPage, type DatasetRecord, type Experiment, type FeatureValues, type ModelId, type PredictionResponse, type BatchPredictionResponse, type TrainStatus } from './api'
+import { Activity, ArrowRight, Database, Download, Eye, FileUp, FlaskConical, ShieldCheck, Sparkles } from 'lucide-react'
+import { api, FEATURES, type BatchJobPreviewRow, type BatchJobStatus, type DatasetInfo, type DatasetPage, type DatasetRecord, type Experiment, type FeatureValues, type ModelId, type PredictionExplanation, type PredictionResponse, type TrainStatus } from './api'
 import { ModelComparisonView, ReportsProvenanceView } from './Visualizations'
+import { FeatureAttributionChart, RealTrafficViz } from './RealTrafficViz'
 
 const modelNames: Record<ModelId, string> = { logreg: 'Logistic Regression', dtree: 'Decision Tree', rforest: 'Random Forest' }
 const number = (value: number) => new Intl.NumberFormat('en-IN').format(value)
@@ -100,8 +101,13 @@ export function RealClassifyPanel() {
   const [sampleId, setSampleId] = useState<string>('manual')
   const [model, setModel] = useState<ModelId>('rforest')
   const [result, setResult] = useState<PredictionResponse | null>(null)
-  const [batch, setBatch] = useState<BatchPredictionResponse | null>(null)
+  const [batchJob, setBatchJob] = useState<BatchJobStatus | null>(null)
   const [batchFile, setBatchFile] = useState<File | null>(null)
+  const [selectedBatchRow, setSelectedBatchRow] = useState<BatchJobPreviewRow | null>(null)
+  const [batchExplanations, setBatchExplanations] = useState<Record<string, PredictionExplanation>>({})
+  const [batchExplainBusy, setBatchExplainBusy] = useState(false)
+  const [batchExplainError, setBatchExplainError] = useState<string | null>(null)
+  const [showBatchViz, setShowBatchViz] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
@@ -127,16 +133,64 @@ export function RealClassifyPanel() {
     return () => { active = false }
   }, [dataset])
 
+  useEffect(() => {
+    if (!batchJob || (batchJob.state !== 'queued' && batchJob.state !== 'running')) return
+    let active = true
+    const timer = window.setInterval(() => {
+      api.batchCsvJobStatus(batchJob.job_id)
+        .then(next => {
+          if (!active) return
+          setBatchJob(next)
+          if (next.state === 'completed' && next.preview.length > 0) {
+            setSelectedBatchRow(current => current ?? next.preview[0])
+          }
+        })
+        .catch(cause => { if (active) setError(errorText(cause)) })
+    }, 450)
+    return () => { active = false; window.clearInterval(timer) }
+  }, [batchJob?.job_id, batchJob?.state])
+
+  const explainBatchRow = async (job: BatchJobStatus, row: BatchJobPreviewRow) => {
+    setSelectedBatchRow(row)
+    const cacheKey = `${job.job_id}:${job.model_id}:${row.row_index}`
+    if (batchExplanations[cacheKey]) return
+    setBatchExplainBusy(true)
+    setBatchExplainError(null)
+    try {
+      const response = await api.explain(job.model_id, row.features)
+      if (response.prediction.explanation) {
+        const explanation = response.prediction.explanation
+        setBatchExplanations(current => ({ ...current, [cacheKey]: explanation }))
+      }
+    } catch (cause) {
+      setBatchExplainError(errorText(cause))
+    } finally {
+      setBatchExplainBusy(false)
+    }
+  }
+
   const classify = async () => {
     setBusy(true); setError(null); setResult(null)
     try { setResult(await api.predict(model, features)) }
     catch (cause) { setError(errorText(cause)) }
     finally { setBusy(false) }
   }
+  const explainSingle = async () => {
+    setBusy(true); setError(null)
+    try { setResult(await api.explain(model, features)) }
+    catch (cause) { setError(errorText(cause)) }
+    finally { setBusy(false) }
+  }
   const classifyBatch = async () => {
     if (!batchFile) return
-    setBusy(true); setError(null); setBatch(null)
-    try { setBatch(await api.predictCsv(model, batchFile)) }
+    setBusy(true); setError(null); setBatchJob(null); setSelectedBatchRow(null); setBatchExplainError(null); setShowBatchViz(false)
+    try {
+      const started = await api.startBatchCsvJob(model, batchFile)
+      setBatchJob(started)
+      if (started.state === 'completed' && started.preview.length > 0) {
+        setSelectedBatchRow(started.preview[0])
+      }
+    }
     catch (cause) { setError(errorText(cause)) }
     finally { setBusy(false) }
   }
@@ -145,14 +199,68 @@ export function RealClassifyPanel() {
     const link = document.createElement('a'); link.href = URL.createObjectURL(blob); link.download = 'packetmind-flow-template.csv'; link.click(); URL.revokeObjectURL(link.href)
   }
 
-  return <div className="real-panel panel"><div className="panel-title"><span>TRAINED MODEL INFERENCE</span><span>REAL PREDICTION</span></div><div className="real-panel-body">
+  const batchActiveKey = batchJob && selectedBatchRow ? `${batchJob.job_id}:${batchJob.model_id}:${selectedBatchRow.row_index}` : null
+  const batchActiveExplanation = batchActiveKey ? batchExplanations[batchActiveKey] ?? null : null
+  const batchRunning = batchJob?.state === 'queued' || batchJob?.state === 'running'
+
+  return <div className="real-panel panel"><div className="panel-title"><span>TRAINED MODEL INFERENCE</span><span>REAL PREDICTION &amp; EXPLAINABLE AI</span></div><div className="real-panel-body">
     {(datasetLoading || experimentLoading) && <Notice>Checking local dataset and trained models…</Notice>}
     {(datasetError || experimentError || error) && <Notice tone="error">{datasetError || experimentError || error}</Notice>}
     {!experiment && !experimentLoading && <Notice>No trained model is available. Complete a training run first. The sandbox visualization below remains illustrative.</Notice>}
     {experiment && <><DatasetIdentity dataset={experiment.dataset} /><div className="real-controls-grid classify-top"><label className="real-field"><span>MODEL</span><select name="classification-model" value={model} onChange={event => { setModel(event.target.value as ModelId); setResult(null) }}>{(Object.keys(modelNames) as ModelId[]).map(id => <option key={id} value={id}>{modelNames[id]}</option>)}</select></label><label className="real-field"><span>INPUT SOURCE</span><select name="classification-source" value={sampleId} onChange={event => { const id = event.target.value; setSampleId(id); const record = records.find(item => String(item.row_id) === id); if (record) setFeatures(record.features) }}><option value="manual">Manual feature values</option>{records.map(record => <option key={record.row_id} value={record.row_id}>Dataset row {record.row_id} · {record.label}</option>)}</select></label></div><div className="feature-form">{FEATURES.map(name => <label className="real-field" key={name}><span>{name}{name === 'Flow Duration' || name === 'Flow IAT Mean' ? ' (µs)' : ''}</span><input name={name} type="number" min="0" step="any" value={features[name] ?? ''} onChange={event => { setSampleId('manual'); setFeatures(current => ({ ...current, [name]: event.target.value === '' ? null : Number(event.target.value) })) }} /></label>)}</div><p className="real-footnote">Dataset samples can include training rows; use held-out metrics in Model comparison to judge performance.</p><button className="real-primary" disabled={busy} onClick={() => void classify()}><Activity size={17} /> Classify this flow</button></>}
-    {result && <div className="prediction-result" role="status"><div className="prediction-head"><span>MODEL PREDICTION</span><strong className={result.prediction.label === 'Malicious' ? 'malicious' : 'normal'}>{result.prediction.label}</strong></div><div className="probability-row"><span>Normal</span><div><i style={{ width: percent(result.prediction.probabilities.Normal), background: '#4fd1b5' }} /></div><strong>{percent(result.prediction.probabilities.Normal)}</strong></div><div className="probability-row"><span>Malicious</span><div><i style={{ width: percent(result.prediction.probabilities.Malicious), background: '#ef6868' }} /></div><strong>{percent(result.prediction.probabilities.Malicious)}</strong></div>{result.prediction.review_recommended && <Notice>Review suggested: this binary model is uncertain near the 0.5 decision threshold. “Suspicious” is not a trained class.</Notice>}<p>Experiment {result.experiment_id.slice(0, 12)}… · Inference {result.inference_ms_total.toFixed(2)} ms · Dataset SHA {result.dataset_sha256.slice(0, 12)}…</p></div>}
-    {experiment && <div className="batch-box"><div><strong>Batch prediction from CSV</strong><p>Use the eight feature headers below; 1–100 rows and 1 MiB maximum.</p></div><button className="text-button" onClick={template}><Download size={15} /> Download CSV template</button><input name="batch-csv" aria-label="Choose batch CSV" type="file" accept=".csv,text/csv" onChange={event => setBatchFile(event.target.files?.[0] ?? null)} /><button className="real-secondary" disabled={!batchFile || busy} onClick={() => void classifyBatch()}>Classify CSV batch</button></div>}
-    {batch && <div className="batch-results" role="status"><strong>{batch.predictions.length} trained predictions</strong><span>{batch.predictions.filter(item => item.label === 'Normal').length} Normal · {batch.predictions.filter(item => item.label === 'Malicious').length} Malicious</span><div>{batch.predictions.slice(0, 10).map((prediction, index) => <span key={index}>Row {index + 1}: {prediction.label} ({percent(prediction.probabilities.Malicious)} malicious probability)</span>)}</div></div>}
+    {result && <div className="prediction-result" role="status"><div className="prediction-head"><span>MODEL PREDICTION · {modelNames[result.model_id].toUpperCase()}</span><strong className={result.prediction.label === 'Malicious' ? 'malicious' : 'normal'}>{result.prediction.label}</strong></div><div className="probability-row"><span>Normal</span><div><i style={{ width: percent(result.prediction.probabilities.Normal), background: '#4fd1b5' }} /></div><strong>{percent(result.prediction.probabilities.Normal)}</strong></div><div className="probability-row"><span>Malicious</span><div><i style={{ width: percent(result.prediction.probabilities.Malicious), background: '#ef6868' }} /></div><strong>{percent(result.prediction.probabilities.Malicious)}</strong></div>{result.prediction.review_recommended && <Notice>Review suggested: this binary model is uncertain near the 0.5 decision threshold. “Suspicious” is not a trained class.</Notice>}<p>Experiment {result.experiment_id.slice(0, 12)}… · Inference {result.inference_ms_total.toFixed(2)} ms · Dataset SHA {result.dataset_sha256.slice(0, 12)}…</p>{result.prediction.explanation ? <FeatureAttributionChart explanation={result.prediction.explanation} predictionLabel={result.prediction.label} probMalicious={result.prediction.probabilities.Malicious} /> : <button type="button" className="real-secondary" disabled={busy} onClick={() => void explainSingle()}><Sparkles size={15} /> Compute feature attribution</button>}</div>}
+    {experiment && <div className="batch-box"><div><strong>Batch prediction from CSV (up to 10,000 rows)</strong><p>Include the eight feature headers below; up to 10,000 rows and 10 MiB max. Extra columns (Destination Port, Flow ID, Label) are preserved.</p></div><button type="button" className="text-button" onClick={template}><Download size={15} /> Download CSV template</button><input name="batch-csv" aria-label="Choose batch CSV" type="file" accept=".csv,text/csv" onChange={event => setBatchFile(event.target.files?.[0] ?? null)} /><button type="button" className="real-secondary" disabled={!batchFile || busy || batchRunning} onClick={() => void classifyBatch()}>Classify CSV batch</button></div>}
+    {batchJob && <div className="batch-job-panel" role="status">
+      <div className="training-status">
+        <div><strong>{batchJob.filename} · {modelNames[batchJob.model_id]}</strong><span>{number(batchJob.processed_rows)} / {number(batchJob.total_rows)} rows · {batchJob.progress}% · {batchJob.state}</span></div>
+        <div className="training-progress"><div style={{ width: `${batchJob.progress}%` }} /></div>
+        {batchJob.error && <p>{batchJob.error}</p>}
+      </div>
+      {batchJob.state === 'completed' && batchJob.summary && <div className="batch-completed">
+        <div className="batch-summary-grid">
+          <div className="batch-stat-card"><span>TOTAL FLOWS</span><strong>{number(batchJob.summary.total)}</strong></div>
+          <div className="batch-stat-card normal"><span>NORMAL</span><strong>{number(batchJob.summary.normal)}</strong><small>{percent(batchJob.summary.normal / Math.max(1, batchJob.summary.total))}</small></div>
+          <div className="batch-stat-card malicious"><span>MALICIOUS</span><strong>{number(batchJob.summary.malicious)}</strong><small>{percent(batchJob.summary.malicious / Math.max(1, batchJob.summary.total))}</small></div>
+          <div className="batch-stat-card review"><span>REVIEW RECOMMENDED</span><strong>{number(batchJob.summary.review_recommended)}</strong><small>{batchJob.inference_ms_total.toFixed(1)} ms total</small></div>
+        </div>
+        <div className="batch-actions-row">
+          <a className="real-primary" href={api.batchCsvDownloadUrl(batchJob.job_id)} download><Download size={16} /> Download Enriched CSV (preserves original columns)</a>
+          {batchJob.preview.length > 0 && <button type="button" className="real-secondary" onClick={() => setShowBatchViz(v => !v)}><Eye size={16} /> {showBatchViz ? 'Hide feature-space view' : 'Visualize preview in feature space'}</button>}
+        </div>
+        {showBatchViz && batchJob.preview.length > 0 && <RealTrafficViz batchRows={batchJob.preview} batchModelId={batchJob.model_id} experiment={experiment} />}
+        {batchJob.preview.length > 0 && <div className="batch-preview-split">
+          <div className="panel batch-preview-table-wrap">
+            <div className="panel-title"><span>PREVIEW (FIRST {batchJob.preview.length} ROWS)</span><span>CLICK ROW TO EXPLAIN</span></div>
+            <div className="table-wrap">
+              <table>
+                <thead><tr><th>ROW</th><th>PREDICTION</th><th>P(MALICIOUS)</th><th>PORT / CONTEXT</th><th>REVIEW</th></tr></thead>
+                <tbody>
+                  {batchJob.preview.map(row => {
+                    const isSelected = selectedBatchRow?.row_index === row.row_index
+                    const portVal = row.original['Destination Port'] ?? row.original['destination_port']
+                    const srcLabel = row.original['Label'] ?? row.original['label']
+                    return <tr key={row.row_index} className={isSelected ? 'row-selected' : ''} onClick={() => void explainBatchRow(batchJob, row)}>
+                      <td className="mono-val">{row.row_index + 1}</td>
+                      <td><span className={`table-class-badge class-${row.label.toLowerCase()}`}>{row.label}</span></td>
+                      <td className="mono-val">{percent(row.prob_malicious)}</td>
+                      <td className="mono-val">{portVal !== undefined && portVal !== null ? `:${portVal}` : '—'}{srcLabel ? ` · ${String(srcLabel)}` : ''}</td>
+                      <td>{row.review_recommended ? <span className="table-class-badge class-suspicious">Review</span> : '—'}</td>
+                    </tr>
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+          <div className="batch-row-explain">
+            {selectedBatchRow ? <>
+              {!batchActiveExplanation && <button type="button" className="real-secondary" disabled={batchExplainBusy} onClick={() => void explainBatchRow(batchJob, selectedBatchRow)}><Sparkles size={15} /> {batchExplainBusy ? 'Explaining row…' : `Explain row ${selectedBatchRow.row_index + 1}`}</button>}
+              {batchExplainError && <Notice tone="error">{batchExplainError}</Notice>}
+              {batchActiveExplanation && <FeatureAttributionChart explanation={batchActiveExplanation} predictionLabel={selectedBatchRow.label} probMalicious={selectedBatchRow.prob_malicious} title={`BATCH ROW ${selectedBatchRow.row_index + 1} ATTRIBUTION`} />}
+            </> : <Notice>Click any row in the preview table to inspect its individual feature attribution.</Notice>}
+          </div>
+        </div>}
+      </div>}
+    </div>}
     {dataset && experiment && dataset.sha256 !== experiment.dataset.sha256 && <Notice>Selected dataset differs from the model’s training dataset. Predictions still use the experiment shown above.</Notice>}
   </div></div>
 }
@@ -180,6 +288,7 @@ export function RealReportsPanel() {
 
 export function RealDatasetExplorer() {
   const { dataset, loading, error } = useDataset()
+  const { experiment } = useExperiment()
   const [page, setPage] = useState<DatasetPage | null>(null)
   const [offset, setOffset] = useState(0)
   const [label, setLabel] = useState('All')
@@ -197,5 +306,5 @@ export function RealDatasetExplorer() {
   }, [dataset, offset, label, search])
   const records = useMemo(() => [...(page?.records ?? [])].sort((a, b) => sort === 'bytes' ? (b.features['Total Length of Fwd Packets'] ?? 0) - (a.features['Total Length of Fwd Packets'] ?? 0) : sort === 'duration' ? (b.features['Flow Duration'] ?? 0) - (a.features['Flow Duration'] ?? 0) : a.row_id - b.row_id), [page, sort])
   const active = records.find(item => item.row_id === selected) ?? records[0]
-  return <div className="real-explorer"><div className="section-banner real-banner"><Database size={18} /> Actual dataset records · labels are source annotations, not model predictions</div>{loading && <Notice>Loading dataset…</Notice>}{error && <Notice tone="error">{error}</Notice>}{!dataset && !loading && !error && <Notice>No dataset loaded. Open the Training lab to download or upload a compatible CSV.</Notice>}{dataset && <><DatasetIdentity dataset={dataset} /><div className="real-class-distribution"><div><span>Normal · {number(dataset.class_counts.Normal)}</span><i style={{ width: percent(dataset.class_counts.Normal / dataset.usable_rows), background: '#4fd1b5' }} /></div><div><span>Malicious · {number(dataset.class_counts.Malicious)}</span><i style={{ width: percent(dataset.class_counts.Malicious / dataset.usable_rows), background: '#ef6868' }} /></div></div>{recordsError && <Notice tone="error">{recordsError}</Notice>}<div className="panel"><div className="panel-title"><span>VALIDATED CIC-STYLE FLOW ROWS</span><span>{page ? `${number(page.total)} MATCHING` : 'LOADING'}</span></div><div className="filter-row"><input name="record-search" className="real-search" aria-label="Search real records" placeholder="Search row ID or source label" value={search} onChange={event => { setOffset(0); setSearch(event.target.value) }} /><select name="record-label" aria-label="Filter real label" value={label} onChange={event => { setOffset(0); setLabel(event.target.value) }}><option value="All">All labels</option><option value="Normal">Normal</option><option value="Malicious">Malicious</option></select><select name="record-sort" aria-label="Sort visible records" value={sort} onChange={event => setSort(event.target.value as typeof sort)}><option value="row">Row ID</option><option value="bytes">Forward bytes (page)</option><option value="duration">Duration (page)</option></select></div><div className="table-wrap"><table><thead><tr><th>ROW</th><th>SOURCE LABEL</th><th>DEST PORT</th><th>FWD PACKETS</th><th>FWD BYTES</th><th>DURATION (µs)</th></tr></thead><tbody>{records.map(record => <tr key={record.row_id} className={active?.row_id === record.row_id ? 'row-selected' : ''} onClick={() => setSelected(record.row_id)}><td>{record.row_id}</td><td><span className={`table-class-badge class-${record.binary_label.toLowerCase()}`}>{record.label}</span></td><td>{record.destination_port ?? '—'}</td><td>{record.features['Total Fwd Packets']}</td><td>{record.features['Total Length of Fwd Packets']}</td><td>{record.features['Flow Duration']}</td></tr>)}</tbody></table>{page?.records.length === 0 && <div className="empty-results">No rows match this filter.</div>}</div><div className="real-pagination"><button disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - 30))}>Previous</button><span>{page ? `${number(offset + 1)}–${number(Math.min(offset + 30, page.total))} of ${number(page.total)}` : 'Loading…'}</span><button disabled={!page || offset + 30 >= page.total} onClick={() => setOffset(offset + 30)}>Next</button></div></div>{active && <div className="panel record-detail"><div className="panel-title"><span>ROW {active.row_id} · SOURCE LABEL {active.label}</span><span>ACTUAL DATA</span></div><div className="real-panel-body"><div className="record-features">{FEATURES.map(feature => <div key={feature}><span>{feature}</span><strong>{active.features[feature] ?? 'Missing'}</strong></div>)}</div><a className="real-secondary" href="#classify" onClick={() => sessionStorage.setItem('packetmind:selectedRecord', JSON.stringify(active))}>Use this record in Classify <ArrowRight size={15} /></a></div></div>}</>}</div>
+  return <div className="real-explorer"><div className="section-banner real-banner"><Database size={18} /> Actual dataset records · labels are source annotations, not model predictions</div>{loading && <Notice>Loading dataset…</Notice>}{error && <Notice tone="error">{error}</Notice>}{!dataset && !loading && !error && <Notice>No dataset loaded. Open the Training lab to download or upload a compatible CSV.</Notice>}{dataset && <><DatasetIdentity dataset={dataset} /><div className="real-class-distribution"><div><span>Normal · {number(dataset.class_counts.Normal)}</span><i style={{ width: percent(dataset.class_counts.Normal / dataset.usable_rows), background: '#4fd1b5' }} /></div><div><span>Malicious · {number(dataset.class_counts.Malicious)}</span><i style={{ width: percent(dataset.class_counts.Malicious / dataset.usable_rows), background: '#ef6868' }} /></div></div>{recordsError && <Notice tone="error">{recordsError}</Notice>}<div className="panel"><div className="panel-title"><span>VALIDATED CIC-STYLE FLOW ROWS</span><span>{page ? `${number(page.total)} MATCHING` : 'LOADING'}</span></div><div className="filter-row"><input name="record-search" className="real-search" aria-label="Search real records" placeholder="Search row ID or source label" value={search} onChange={event => { setOffset(0); setSearch(event.target.value) }} /><select name="record-label" aria-label="Filter real label" value={label} onChange={event => { setOffset(0); setLabel(event.target.value) }}><option value="All">All labels</option><option value="Normal">Normal</option><option value="Malicious">Malicious</option></select><select name="record-sort" aria-label="Sort visible records" value={sort} onChange={event => setSort(event.target.value as typeof sort)}><option value="row">Row ID</option><option value="bytes">Forward bytes (page)</option><option value="duration">Duration (page)</option></select></div><div className="table-wrap"><table><thead><tr><th>ROW</th><th>SOURCE LABEL</th><th>DEST PORT</th><th>FWD PACKETS</th><th>FWD BYTES</th><th>DURATION (µs)</th></tr></thead><tbody>{records.map(record => <tr key={record.row_id} className={active?.row_id === record.row_id ? 'row-selected' : ''} onClick={() => setSelected(record.row_id)}><td>{record.row_id}</td><td><span className={`table-class-badge class-${record.binary_label.toLowerCase()}`}>{record.label}</span></td><td>{record.destination_port ?? '—'}</td><td>{record.features['Total Fwd Packets']}</td><td>{record.features['Total Length of Fwd Packets']}</td><td>{record.features['Flow Duration']}</td></tr>)}</tbody></table>{page?.records.length === 0 && <div className="empty-results">No rows match this filter.</div>}</div><div className="real-pagination"><button disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - 30))}>Previous</button><span>{page ? `${number(offset + 1)}–${number(Math.min(offset + 30, page.total))} of ${number(page.total)}` : 'Loading…'}</span><button disabled={!page || offset + 30 >= page.total} onClick={() => setOffset(offset + 30)}>Next</button></div></div><RealTrafficViz records={records} experiment={experiment} selectedRowId={active?.row_id ?? null} onSelectRecord={setSelected} onUseInClassify={record => { sessionStorage.setItem('packetmind:selectedRecord', JSON.stringify(record)); window.location.hash = '#classify' }} />{active && <div className="panel record-detail"><div className="panel-title"><span>ROW {active.row_id} · SOURCE LABEL {active.label}</span><span>ACTUAL DATA</span></div><div className="real-panel-body"><div className="record-features">{FEATURES.map(feature => <div key={feature}><span>{feature}</span><strong>{active.features[feature] ?? 'Missing'}</strong></div>)}</div><a className="real-secondary" href="#classify" onClick={() => sessionStorage.setItem('packetmind:selectedRecord', JSON.stringify(active))}>Use this record in Classify <ArrowRight size={15} /></a></div></div>}</>}</div>
 }

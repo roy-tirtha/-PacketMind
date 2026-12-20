@@ -90,11 +90,29 @@ export type Experiment = {
   limitations: string[]
 }
 
+export type FeatureAttribution = {
+  feature: string
+  value: number | null
+  contribution: number
+  direction: 'increases_risk' | 'decreases_risk' | 'neutral'
+}
+
+export type PredictionExplanation = {
+  method: 'linear_log_odds' | 'tree_decision_path' | string
+  unit: 'log_odds' | 'probability' | string
+  base_value: number
+  output_value: number
+  summary: string
+  note: string
+  contributions: FeatureAttribution[]
+}
+
 export type Prediction = {
   label: 'Normal' | 'Malicious'
   probabilities: Record<'Normal' | 'Malicious', number>
   review_recommended: boolean
   features: FeatureValues
+  explanation?: PredictionExplanation | null
 }
 
 export type PredictionResponse = {
@@ -106,6 +124,39 @@ export type PredictionResponse = {
 }
 
 export type BatchPredictionResponse = Omit<PredictionResponse, 'prediction'> & { predictions: Prediction[] }
+
+export type BatchJobPreviewRow = {
+  row_index: number
+  label: 'Normal' | 'Malicious'
+  prob_normal: number
+  prob_malicious: number
+  review_recommended: boolean
+  features: FeatureValues
+  original: Record<string, string | number | null>
+}
+
+export type BatchJobSummary = {
+  total: number
+  normal: number
+  malicious: number
+  review_recommended: number
+}
+
+export type BatchJobStatus = {
+  job_id: string
+  model_id: ModelId
+  filename: string
+  state: 'queued' | 'running' | 'completed' | 'failed'
+  total_rows: number
+  processed_rows: number
+  progress: number
+  error: string | null
+  experiment_id: string | null
+  dataset_sha256: string | null
+  inference_ms_total: number
+  summary: BatchJobSummary | null
+  preview: BatchJobPreviewRow[]
+}
 
 export class ApiError extends Error {
   constructor(message: string, public status: number) { super(message) }
@@ -135,5 +186,14 @@ export const api = {
   status: () => request<TrainStatus>('/train/status'),
   latest: async () => { try { return await request<Experiment>('/experiments/latest') } catch (error) { if (error instanceof ApiError && error.status === 404) return null; throw error } },
   predict: (model_id: ModelId, features: FeatureValues) => request<PredictionResponse>('/predict', json({ model_id, features })),
+  explain: (model_id: ModelId, features: FeatureValues) => request<PredictionResponse>('/explain', json({ model_id, features })),
+  predictBatch: (model_id: ModelId, rows: FeatureValues[]) => request<BatchPredictionResponse>('/predict/batch', json({ model_id, rows })),
   predictCsv: (model_id: ModelId, file: File) => { const form = new FormData(); form.append('file', file); return request<BatchPredictionResponse>(`/predict/batch-csv?model_id=${model_id}`, { method: 'POST', body: form }) },
+  startBatchCsvJob: (model_id: ModelId, file: File) => {
+    const form = new FormData()
+    form.append('file', file)
+    return request<BatchJobStatus>(`/predict/batch-csv/jobs?model_id=${model_id}`, { method: 'POST', body: form })
+  },
+  batchCsvJobStatus: (job_id: string) => request<BatchJobStatus>(`/predict/batch-csv/jobs/${encodeURIComponent(job_id)}`),
+  batchCsvDownloadUrl: (job_id: string) => `/api/predict/batch-csv/jobs/${encodeURIComponent(job_id)}/download`,
 }
