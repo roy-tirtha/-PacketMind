@@ -113,4 +113,4 @@ Quick HTTP health check once the server is running:
    - **10,000-row Batch CSV:** Upload a compatible CSV (up to 10,000 rows / 10 MiB), watch the chunked job progress bar, inspect summary counts, download the enriched CSV with preserved original columns, click preview rows for on-demand XAI attribution, and toggle **Visualize preview in feature space**.
 6. **Results & reports (`#reports`):** Review the experiment provenance, leakage guard (`0` overlapping vectors), limitations, and download the JSON report (`/api/report`).
 
-See [ARCHITECTURE.md](ARCHITECTURE.md), [DATASET.md](DATASET.md), [PROJECT_STATUS.md](PROJECT_STATUS.md), and [DEVELOPMENT.md](DEVELOPMENT.md) for further technical details.
+See [ARCHITECTURE.md](ARCHITECTURE.md), [DATASET.md](DATASET.md), [PROJECT_STATUS.md](PROJECT_STATUS.md), [DEVELOPMENT.md](DEVELOPMENT.md), and [docs/academic-report/README.md](docs/academic-report/README.md) for further technical details and academic report assets.
