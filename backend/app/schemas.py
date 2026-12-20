@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Literal, Optional
+from typing import Literal, Optional, Union
 
 from pydantic import BaseModel, Field
 
@@ -129,14 +129,32 @@ class ExperimentResponse(BaseModel):
     limitations: list[str]
 
 
+class FeatureAttribution(BaseModel):
+    feature: str
+    value: Optional[float]
+    contribution: float
+    direction: Literal["increases_risk", "decreases_risk", "neutral"]
+
+
+class PredictionExplanation(BaseModel):
+    method: Literal["linear_log_odds", "tree_decision_path"]
+    unit: Literal["log_odds", "probability"]
+    base_value: float
+    output_value: float
+    summary: str
+    note: str
+    contributions: list[FeatureAttribution]
+
+
 class PredictionRequest(BaseModel):
     model_id: ModelId = "rforest"
     features: dict[str, Optional[float]]
+    include_explanation: bool = True
 
 
 class BatchPredictionRequest(BaseModel):
     model_id: ModelId = "rforest"
-    rows: list[dict[str, Optional[float]]] = Field(min_length=1, max_length=100)
+    rows: list[dict[str, Optional[float]]] = Field(min_length=1, max_length=10_000)
 
 
 class Prediction(BaseModel):
@@ -144,6 +162,7 @@ class Prediction(BaseModel):
     probabilities: dict[str, float]
     review_recommended: bool
     features: dict[str, Optional[float]]
+    explanation: Optional[PredictionExplanation] = None
 
 
 class PredictionResponse(BaseModel):
@@ -160,3 +179,36 @@ class BatchPredictionResponse(BaseModel):
     model_id: ModelId
     inference_ms_total: float
     predictions: list[Prediction]
+
+
+class BatchJobSummary(BaseModel):
+    total: int
+    normal: int
+    malicious: int
+    review_recommended: int
+
+
+class BatchJobPreviewRow(BaseModel):
+    row_index: int
+    label: BinaryLabel
+    prob_normal: float
+    prob_malicious: float
+    review_recommended: bool
+    features: dict[str, Optional[float]]
+    original: dict[str, Optional[Union[str, int, float]]]
+
+
+class BatchJobStatus(BaseModel):
+    job_id: str
+    model_id: ModelId
+    filename: str
+    state: Literal["queued", "running", "completed", "failed"]
+    total_rows: int
+    processed_rows: int
+    progress: int
+    error: Optional[str]
+    experiment_id: str
+    dataset_sha256: str
+    inference_ms_total: float
+    summary: BatchJobSummary
+    preview: list[BatchJobPreviewRow]

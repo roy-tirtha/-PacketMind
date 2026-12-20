@@ -2,17 +2,19 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
-import os
 import csv
+import hashlib
+import io
+import json
+import math
+import os
 import threading
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Optional, Union
 
 import joblib
 import numpy as np
@@ -45,8 +47,12 @@ FEATURES = (
 OPTIONAL_METADATA = ("Destination Port",)
 LABEL = "Label"
 MAX_DATASET_BYTES = 100 * 1024 * 1024
+MAX_BATCH_CSV_BYTES = 10 * 1024 * 1024
 MAX_ROWS = 500_000
-MAX_BATCH = 100
+MAX_BATCH = 10_000
+CHUNK_SIZE = 1000
+PREVIEW_LIMIT = 100
+MAX_BATCH_JOBS = 20
 SOURCE_URL = "https://www.unb.ca/cic/datasets/ids-2017.html"
 MIRROR_URL = "https://huggingface.co/datasets/c01dsnap/CIC-IDS2017/blob/main/Friday-WorkingHours-Afternoon-DDos.pcap_ISCX.csv"
 KNOWN_SHA256 = "6ff1580f5f81c0ae28a26f7631721018577f5f7c5e0feac28b795fcfe7b411ee"
@@ -177,6 +183,163 @@ def validate_features(values: dict[str, Optional[float]]) -> dict[str, Optional[
     return result
 
 
+def _json_cell(value: Any) -> Optional[Union[str, int, float]]:
+    if value is None or pd.isna(value):
+        return None
+    if isinstance(value, (bool, np.bool_)):
+        return str(value)
+    if isinstance(value, (int, np.integer)):
+        return int(value)
+    if isinstance(value, (float, np.floating)):
+        number = float(value)
+        return number if math.isfinite(number) else None
+    return str(value)
+
+
+def parse_batch_csv(body: bytes) -> tuple[pd.DataFrame, list[dict[str, Optional[float]]]]:
+    """Parse and validate a batch scoring CSV, preserving all original columns."""
+    if not body or not body.strip():
+        raise DatasetError("Batch CSV is empty.")
+    try:
+        frame = pd.read_csv(io.BytesIO(body), nrows=MAX_BATCH + 1, low_memory=False)
+    except (pd.errors.EmptyDataError, pd.errors.ParserError, UnicodeDecodeError) as exc:
+        raise DatasetError(f"Could not parse batch CSV: {exc}") from exc
+    stripped = [str(column).strip() for column in frame.columns]
+    if len(set(stripped)) != len(stripped):
+        raise DatasetError("Batch CSV has duplicate column names after whitespace normalization.")
+    frame.columns = stripped
+    missing = [feature for feature in FEATURES if feature not in frame.columns]
+    if missing:
+        raise DatasetError("Batch CSV is missing required feature columns: " + ", ".join(missing))
+    if len(frame) < 1 or len(frame) > MAX_BATCH:
+        raise DatasetError(f"Batch CSV must contain 1 to {MAX_BATCH:,} rows.")
+    clean_rows: list[dict[str, Optional[float]]] = []
+    for record in frame[list(FEATURES)].to_dict("records"):
+        parsed: dict[str, Optional[float]] = {}
+        for name, value in record.items():
+            if pd.isna(value):
+                parsed[name] = None
+            else:
+                try:
+                    parsed[name] = float(value)
+                except (TypeError, ValueError) as exc:
+                    raise DatasetError(f"{name} contains non-numeric value {value!r}.") from exc
+        clean_rows.append(validate_features(parsed))
+    return frame, clean_rows
+
+
+def _explain_batch(
+    model_id: str,
+    model: Pipeline,
+    frame: pd.DataFrame,
+    probabilities: np.ndarray,
+) -> list[dict[str, Any]]:
+    """Compute per-flow feature attributions using exact model-native decomposition."""
+    n_rows = len(frame)
+    imputed = model.named_steps["imputer"].transform(frame)
+    clf = model.named_steps["model"]
+    classes = list(clf.classes_)
+    malicious_idx = classes.index(1)
+
+    if model_id == "logreg":
+        logged = model.named_steps["log"].transform(imputed)
+        scaled = model.named_steps["scaler"].transform(logged)
+        sign = 1.0 if malicious_idx == 1 else -1.0
+        coef = clf.coef_[0] * sign
+        base_value = float(clf.intercept_[0]) * sign
+        contrib_matrix = scaled * coef
+        bases = np.full(n_rows, base_value, dtype=float)
+        output_values = bases + contrib_matrix.sum(axis=1)
+        method = "linear_log_odds"
+        unit = "log_odds"
+        note = (
+            "Exact linear log-odds attribution (coef * z) computed on the imputed, log1p-transformed, "
+            "and standardized feature vector. Base value is the model intercept; sigmoid(output_value) equals P(Malicious)."
+        )
+    else:
+        trees = [clf] if isinstance(clf, DecisionTreeClassifier) else clf.estimators_
+        bases = np.zeros(n_rows, dtype=float)
+        contrib_matrix = np.zeros((n_rows, len(FEATURES)), dtype=float)
+        for est in trees:
+            tree = est.tree_
+            values = tree.value[:, 0, :]
+            totals = values.sum(axis=1)
+            est_mal_idx = list(est.classes_).index(1)
+            node_probs = np.divide(
+                values[:, est_mal_idx],
+                totals,
+                out=np.zeros(len(totals), dtype=float),
+                where=totals > 0,
+            )
+            decision_path = est.decision_path(imputed)
+            indptr = decision_path.indptr
+            indices = decision_path.indices
+            for row_idx in range(n_rows):
+                nodes = indices[indptr[row_idx] : indptr[row_idx + 1]]
+                bases[row_idx] += float(node_probs[nodes[0]])
+                for parent, child in zip(nodes[:-1], nodes[1:]):
+                    feat_idx = int(tree.feature[parent])
+                    contrib_matrix[row_idx, feat_idx] += float(node_probs[child] - node_probs[parent])
+        n_trees = len(trees)
+        bases /= n_trees
+        contrib_matrix /= n_trees
+        output_values = bases + contrib_matrix.sum(axis=1)
+        method = "tree_decision_path"
+        unit = "probability"
+        if model_id == "rforest":
+            note = (
+                f"Local tree decision-path (Saabas) decomposition along tree_.decision_path on the imputed "
+                f"feature vector, averaged across {n_trees} Random Forest trees, rather than interventional TreeSHAP. "
+                "Base value is the root node P(Malicious); output_value equals predicted P(Malicious)."
+            )
+        else:
+            note = (
+                "Local tree decision-path (Saabas) decomposition along tree_.decision_path on the imputed "
+                "feature vector, rather than interventional TreeSHAP. "
+                "Base value is the root node P(Malicious); output_value equals predicted P(Malicious)."
+            )
+
+    explanations: list[dict[str, Any]] = []
+    for row_idx in range(n_rows):
+        malicious_prob = float(probabilities[row_idx, malicious_idx])
+        label = "Malicious" if malicious_prob >= 0.5 else "Normal"
+        contributions = []
+        for feat_idx, feature in enumerate(FEATURES):
+            c_val = float(contrib_matrix[row_idx, feat_idx])
+            if c_val > 1e-12:
+                direction = "increases_risk"
+            elif c_val < -1e-12:
+                direction = "decreases_risk"
+            else:
+                direction = "neutral"
+            contributions.append({
+                "feature": feature,
+                "value": float(imputed[row_idx, feat_idx]),
+                "contribution": c_val,
+                "direction": direction,
+            })
+        contributions.sort(key=lambda item: (-abs(item["contribution"]), item["feature"]))
+        non_neutral = [item for item in contributions if item["direction"] != "neutral"][:2]
+        if non_neutral:
+            drivers = ", ".join(
+                f"{item['feature']} ({'+' if item['contribution'] > 0 else ''}{item['contribution']:.3f})"
+                for item in non_neutral
+            )
+            summary = f"Predicted {label} (P(Malicious) = {malicious_prob:.1%}); top drivers: {drivers}."
+        else:
+            summary = f"Predicted {label} (P(Malicious) = {malicious_prob:.1%}); all feature contributions are neutral relative to the baseline."
+        explanations.append({
+            "method": method,
+            "unit": unit,
+            "base_value": float(bases[row_idx]),
+            "output_value": float(output_values[row_idx]),
+            "summary": summary,
+            "note": note,
+            "contributions": contributions,
+        })
+    return explanations
+
+
 def _models(seed: int) -> dict[str, Pipeline]:
     return {
         "logreg": Pipeline([
@@ -205,10 +368,12 @@ class MLService:
         self.default_dataset = default_dataset
         self.lock = threading.RLock()
         self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="packetmind-training")
+        self.batch_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="packetmind-batch")
         self.dataset: Optional[Dataset] = None
         self.models: dict[str, Pipeline] = {}
         self.manifest: Optional[dict[str, Any]] = None
         self.job: Optional[dict[str, Any]] = None
+        self.batch_jobs: dict[str, dict[str, Any]] = {}
         self._load_latest()
 
     def _load_latest(self) -> None:
@@ -355,23 +520,231 @@ class MLService:
         with self.lock:
             return self.manifest
 
-    def predict(self, model_id: str, rows: list[dict[str, Optional[float]]]) -> dict[str, Any]:
+    def predict(
+        self,
+        model_id: str,
+        rows: list[dict[str, Optional[float]]],
+        include_explanation: bool = False,
+    ) -> dict[str, Any]:
         if model_id not in MODEL_NAMES:
             raise DatasetError("Unknown model ID. Choose logreg, dtree, or rforest.")
         if not rows or len(rows) > MAX_BATCH:
-            raise DatasetError("Prediction batch must contain 1 to 100 flows.")
+            raise DatasetError(f"Prediction batch must contain 1 to {MAX_BATCH:,} flows.")
         clean = [validate_features(row) for row in rows]
         with self.lock:
             model = self.models.get(model_id)
             manifest = self.manifest
         if model is None or manifest is None:
             raise DatasetError("No trained model available. Complete a training run first.")
-        frame = pd.DataFrame(clean, columns=list(FEATURES))
-        start = time.perf_counter()
-        probabilities = model.predict_proba(frame)
-        elapsed_ms = (time.perf_counter() - start) * 1000
-        predictions = []
-        for values, probs in zip(clean, probabilities):
-            malicious = float(probs[1])
-            predictions.append({"label": "Malicious" if malicious >= 0.5 else "Normal", "probabilities": {"Normal": float(probs[0]), "Malicious": malicious}, "review_recommended": 0.4 <= malicious <= 0.6, "features": values})
-        return {"experiment_id": manifest["experiment_id"], "dataset_sha256": manifest["dataset"]["sha256"], "model_id": model_id, "inference_ms_total": elapsed_ms, "predictions": predictions}
+        predictions: list[dict[str, Any]] = []
+        elapsed_ms = 0.0
+        for offset in range(0, len(clean), CHUNK_SIZE):
+            chunk_clean = clean[offset : offset + CHUNK_SIZE]
+            frame = pd.DataFrame(chunk_clean, columns=list(FEATURES), dtype=float)
+            start = time.perf_counter()
+            with threadpool_limits(limits=2):
+                probabilities = model.predict_proba(frame)
+            elapsed_ms += (time.perf_counter() - start) * 1000
+            explanations = (
+                _explain_batch(model_id, model, frame, probabilities)
+                if include_explanation
+                else [None] * len(chunk_clean)
+            )
+            for values, probs, explanation in zip(chunk_clean, probabilities, explanations):
+                malicious = float(probs[1])
+                predictions.append({
+                    "label": "Malicious" if malicious >= 0.5 else "Normal",
+                    "probabilities": {"Normal": float(probs[0]), "Malicious": malicious},
+                    "review_recommended": 0.4 <= malicious <= 0.6,
+                    "features": values,
+                    "explanation": explanation,
+                })
+        return {
+            "experiment_id": manifest["experiment_id"],
+            "dataset_sha256": manifest["dataset"]["sha256"],
+            "model_id": model_id,
+            "inference_ms_total": elapsed_ms,
+            "predictions": predictions,
+        }
+
+    def start_batch_csv_job(
+        self,
+        model_id: str,
+        filename: str,
+        frame: pd.DataFrame,
+        clean_rows: list[dict[str, Optional[float]]],
+    ) -> dict[str, Any]:
+        if model_id not in MODEL_NAMES:
+            raise DatasetError("Unknown model ID. Choose logreg, dtree, or rforest.")
+        if not clean_rows or len(clean_rows) > MAX_BATCH:
+            raise DatasetError(f"Batch CSV must contain 1 to {MAX_BATCH:,} rows.")
+        with self.lock:
+            model = self.models.get(model_id)
+            manifest = self.manifest
+            if model is None or manifest is None:
+                raise DatasetError("No trained model available. Complete a training run first.")
+            if len(self.batch_jobs) >= MAX_BATCH_JOBS:
+                finished = [
+                    jid for jid, entry in self.batch_jobs.items()
+                    if entry["status"]["state"] in ("completed", "failed")
+                ]
+                for jid in finished[: max(1, len(self.batch_jobs) - MAX_BATCH_JOBS + 1)]:
+                    self.batch_jobs.pop(jid, None)
+            job_id = uuid.uuid4().hex
+            status = {
+                "job_id": job_id,
+                "model_id": model_id,
+                "filename": filename,
+                "state": "queued",
+                "total_rows": len(clean_rows),
+                "processed_rows": 0,
+                "progress": 0,
+                "error": None,
+                "experiment_id": manifest["experiment_id"],
+                "dataset_sha256": manifest["dataset"]["sha256"],
+                "inference_ms_total": 0.0,
+                "summary": {"total": 0, "normal": 0, "malicious": 0, "review_recommended": 0},
+                "preview": [],
+            }
+            self.batch_jobs[job_id] = {"status": status, "csv_content": None}
+            snapshot = self._copy_batch_status(status)
+            self.batch_executor.submit(self._run_batch_csv_job, job_id, model_id, model, frame, clean_rows)
+            return snapshot
+
+    @staticmethod
+    def _copy_batch_status(status: dict[str, Any]) -> dict[str, Any]:
+        return {
+            **status,
+            "summary": dict(status["summary"]),
+            "preview": list(status["preview"]),
+        }
+
+    def _run_batch_csv_job(
+        self,
+        job_id: str,
+        model_id: str,
+        model: Pipeline,
+        frame: pd.DataFrame,
+        clean_rows: list[dict[str, Optional[float]]],
+    ) -> None:
+        try:
+            with self.lock:
+                entry = self.batch_jobs.get(job_id)
+                if entry is None:
+                    return
+                entry["status"]["state"] = "running"
+
+            total_rows = len(clean_rows)
+            preview_originals = [
+                {str(col): _json_cell(val) for col, val in rec.items()}
+                for rec in frame.iloc[:PREVIEW_LIMIT].to_dict("records")
+            ]
+            pred_labels: list[str] = []
+            prob_normals: list[float] = []
+            prob_malicious_list: list[float] = []
+            review_flags: list[bool] = []
+            preview_rows: list[dict[str, Any]] = []
+            normal_count = 0
+            malicious_count = 0
+            review_count = 0
+            elapsed_ms = 0.0
+
+            for offset in range(0, total_rows, CHUNK_SIZE):
+                chunk_clean = clean_rows[offset : offset + CHUNK_SIZE]
+                chunk_frame = pd.DataFrame(chunk_clean, columns=list(FEATURES), dtype=float)
+                start = time.perf_counter()
+                with threadpool_limits(limits=2):
+                    probabilities = model.predict_proba(chunk_frame)
+                elapsed_ms += (time.perf_counter() - start) * 1000
+
+                for local_idx, (values, probs) in enumerate(zip(chunk_clean, probabilities)):
+                    row_index = offset + local_idx
+                    prob_normal = float(probs[0])
+                    prob_malicious = float(probs[1])
+                    label = "Malicious" if prob_malicious >= 0.5 else "Normal"
+                    review = 0.4 <= prob_malicious <= 0.6
+                    pred_labels.append(label)
+                    prob_normals.append(prob_normal)
+                    prob_malicious_list.append(prob_malicious)
+                    review_flags.append(review)
+                    if label == "Malicious":
+                        malicious_count += 1
+                    else:
+                        normal_count += 1
+                    if review:
+                        review_count += 1
+                    if row_index < PREVIEW_LIMIT:
+                        preview_rows.append({
+                            "row_index": row_index,
+                            "label": label,
+                            "prob_normal": prob_normal,
+                            "prob_malicious": prob_malicious,
+                            "review_recommended": review,
+                            "features": values,
+                            "original": preview_originals[row_index],
+                        })
+
+                processed = offset + len(chunk_clean)
+                progress = min(99, int(processed * 100 / total_rows)) if processed < total_rows else 99
+                with self.lock:
+                    entry = self.batch_jobs.get(job_id)
+                    if entry is None:
+                        return
+                    status = entry["status"]
+                    status["processed_rows"] = processed
+                    status["progress"] = progress
+                    status["inference_ms_total"] = elapsed_ms
+                    status["summary"] = {
+                        "total": processed,
+                        "normal": normal_count,
+                        "malicious": malicious_count,
+                        "review_recommended": review_count,
+                    }
+                    status["preview"] = list(preview_rows)
+
+            out_frame = frame.copy()
+            out_frame["packetmind_prediction"] = pred_labels
+            out_frame["packetmind_prob_normal"] = prob_normals
+            out_frame["packetmind_prob_malicious"] = prob_malicious_list
+            out_frame["packetmind_review_recommended"] = review_flags
+            out_frame["packetmind_model_id"] = model_id
+            csv_content = out_frame.to_csv(index=False)
+
+            with self.lock:
+                entry = self.batch_jobs.get(job_id)
+                if entry is None:
+                    return
+                entry["csv_content"] = csv_content
+                status = entry["status"]
+                status["state"] = "completed"
+                status["progress"] = 100
+                status["processed_rows"] = total_rows
+                status["inference_ms_total"] = elapsed_ms
+                status["summary"] = {
+                    "total": total_rows,
+                    "normal": normal_count,
+                    "malicious": malicious_count,
+                    "review_recommended": review_count,
+                }
+                status["preview"] = list(preview_rows)
+        except Exception as exc:
+            with self.lock:
+                entry = self.batch_jobs.get(job_id)
+                if entry is not None:
+                    entry["status"]["state"] = "failed"
+                    entry["status"]["error"] = str(exc)
+
+    def get_batch_csv_job(self, job_id: str) -> Optional[dict[str, Any]]:
+        with self.lock:
+            entry = self.batch_jobs.get(job_id)
+            if entry is None:
+                return None
+            return self._copy_batch_status(entry["status"])
+
+    def get_batch_csv_download(self, job_id: str) -> Optional[tuple[str, str, Optional[str]]]:
+        with self.lock:
+            entry = self.batch_jobs.get(job_id)
+            if entry is None:
+                return None
+            status = entry["status"]
+            return status["state"], status["filename"], entry["csv_content"]

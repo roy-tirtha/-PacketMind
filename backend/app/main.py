@@ -2,29 +2,28 @@
 
 from __future__ import annotations
 
-import io
 import json
 import uuid
 from pathlib import Path
 from typing import Optional
 
-import pandas as pd
 from fastapi import FastAPI, File, HTTPException, Query, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response
 from fastapi.staticfiles import StaticFiles
 
 from .ml import (
-    FEATURES,
-    MAX_BATCH,
+    MAX_BATCH_CSV_BYTES,
     MAX_DATASET_BYTES,
     MODEL_NAMES,
     ROOT,
     DatasetError,
     MLService,
     load_dataset,
+    parse_batch_csv,
 )
 from .schemas import (
+    BatchJobStatus,
     BatchPredictionRequest,
     BatchPredictionResponse,
     DatasetPageResponse,
@@ -143,7 +142,16 @@ def metrics(model_id: str) -> dict:
 @app.post("/api/predict", response_model=PredictionResponse)
 def predict(request: PredictionRequest) -> dict:
     try:
-        result = service.predict(request.model_id, [request.features])
+        result = service.predict(request.model_id, [request.features], include_explanation=request.include_explanation)
+        return {**{key: value for key, value in result.items() if key != "predictions"}, "prediction": result["predictions"][0]}
+    except DatasetError as exc:
+        raise bad_request(exc) from exc
+
+
+@app.post("/api/explain", response_model=PredictionResponse)
+def explain(request: PredictionRequest) -> dict:
+    try:
+        result = service.predict(request.model_id, [request.features], include_explanation=True)
         return {**{key: value for key, value in result.items() if key != "predictions"}, "prediction": result["predictions"][0]}
     except DatasetError as exc:
         raise bad_request(exc) from exc
@@ -152,7 +160,7 @@ def predict(request: PredictionRequest) -> dict:
 @app.post("/api/predict/batch", response_model=BatchPredictionResponse)
 def predict_batch(request: BatchPredictionRequest) -> dict:
     try:
-        return service.predict(request.model_id, request.rows)
+        return service.predict(request.model_id, request.rows, include_explanation=False)
     except DatasetError as exc:
         raise bad_request(exc) from exc
 
@@ -161,21 +169,55 @@ def predict_batch(request: BatchPredictionRequest) -> dict:
 async def predict_batch_csv(file: UploadFile = File(...), model_id: str = "rforest") -> dict:
     if not file.filename or not file.filename.lower().endswith(".csv"):
         raise HTTPException(status_code=422, detail="Upload a .csv file.")
-    body = await file.read(1024 * 1024 + 1)
+    body = await file.read(MAX_BATCH_CSV_BYTES + 1)
     await file.close()
-    if len(body) > 1024 * 1024:
-        raise HTTPException(status_code=413, detail="Batch CSV exceeds 1 MiB.")
+    if len(body) > MAX_BATCH_CSV_BYTES:
+        raise HTTPException(status_code=413, detail="Batch CSV exceeds 10 MiB.")
     try:
-        frame = pd.read_csv(io.BytesIO(body))
-        frame.columns = [column.strip() for column in frame.columns]
-        if len(frame) < 1 or len(frame) > MAX_BATCH:
-            raise DatasetError("Batch CSV must contain 1 to 100 rows.")
-        if set(frame.columns) != set(FEATURES):
-            raise DatasetError("Batch CSV must contain exactly the eight documented feature columns.")
-        rows = [{name: None if pd.isna(value) else float(value) for name, value in record.items()} for record in frame.to_dict("records")]
-        return await run_in_threadpool(service.predict, model_id, rows)
-    except (DatasetError, ValueError, pd.errors.ParserError, UnicodeDecodeError) as exc:
+        _, clean_rows = await run_in_threadpool(parse_batch_csv, body)
+        return await run_in_threadpool(service.predict, model_id, clean_rows, False)
+    except DatasetError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.post("/api/predict/batch-csv/jobs", status_code=202, response_model=BatchJobStatus)
+async def start_batch_csv_job(file: UploadFile = File(...), model_id: str = Query(default="rforest")) -> dict:
+    if not file.filename or not file.filename.lower().endswith(".csv"):
+        raise HTTPException(status_code=422, detail="Upload a .csv file.")
+    body = await file.read(MAX_BATCH_CSV_BYTES + 1)
+    await file.close()
+    if len(body) > MAX_BATCH_CSV_BYTES:
+        raise HTTPException(status_code=413, detail="Batch CSV exceeds 10 MiB.")
+    try:
+        frame, clean_rows = await run_in_threadpool(parse_batch_csv, body)
+        return service.start_batch_csv_job(model_id, Path(file.filename).name, frame, clean_rows)
+    except DatasetError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.get("/api/predict/batch-csv/jobs/{job_id}", response_model=BatchJobStatus)
+def batch_csv_job_status(job_id: str) -> dict:
+    job = service.get_batch_csv_job(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Batch job not found.")
+    return job
+
+
+@app.get("/api/predict/batch-csv/jobs/{job_id}/download")
+def download_batch_csv_job(job_id: str) -> Response:
+    result = service.get_batch_csv_download(job_id)
+    if result is None:
+        raise HTTPException(status_code=404, detail="Batch job not found.")
+    state, filename, csv_content = result
+    if state != "completed" or csv_content is None:
+        raise HTTPException(status_code=409, detail="Batch job is not completed yet.")
+    stem = "".join(ch if ch.isalnum() or ch in ("-", "_") else "_" for ch in Path(filename).stem).strip("_") or "batch"
+    download_name = f"packetmind-predictions-{stem}-{job_id[:8]}.csv"
+    return Response(
+        content=csv_content,
+        media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="{download_name}"'},
+    )
 
 
 @app.get("/api/report")
