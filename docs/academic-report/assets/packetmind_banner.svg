@@ -1,0 +1,93 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 300" width="1200" height="300" role="img" aria-label="PacketMind: Network Traffic Classification Using Machine Learning">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0d1a24"/>
+      <stop offset="55%" stop-color="#13232f"/>
+      <stop offset="100%" stop-color="#16323d"/>
+    </linearGradient>
+    <linearGradient id="tealGlow" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#4fd1b5" stop-opacity="0.15"/>
+      <stop offset="50%" stop-color="#4fd1b5" stop-opacity="0.85"/>
+      <stop offset="100%" stop-color="#7de0cd" stop-opacity="0.25"/>
+    </linearGradient>
+    <pattern id="gridPattern" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M 32 0 L 0 0 0 32" fill="none" stroke="#213d4c" stroke-width="0.8" opacity="0.55"/>
+    </pattern>
+  </defs>
+
+  <!-- Card Base (light & dark mode safe) -->
+  <rect x="2" y="2" width="1196" height="296" rx="18" fill="url(#bgGrad)" stroke="#2b4f5e" stroke-width="2"/>
+  <rect x="2" y="2" width="1196" height="296" rx="18" fill="url(#gridPattern)"/>
+
+  <!-- Left Topology Motif (inspired by PacketMind 3D hardware studio) -->
+  <g transform="translate(68, 56)">
+    <!-- Backbone links -->
+    <line x1="92" y1="38" x2="92" y2="96" stroke="#3c6776" stroke-width="2.5"/>
+    <line x1="92" y1="96" x2="28" y2="156" stroke="#3c6776" stroke-width="2.5"/>
+    <line x1="92" y1="96" x2="156" y2="156" stroke="#3c6776" stroke-width="2.5"/>
+    <line x1="92" y1="96" x2="210" y2="96" stroke="url(#tealGlow)" stroke-width="2.5" stroke-dasharray="5 4"/>
+
+    <!-- Moving packets -->
+    <circle cx="92" cy="67" r="5" fill="#4fd1b5"/>
+    <circle cx="60" cy="126" r="5" fill="#ef6868"/>
+    <circle cx="124" cy="126" r="4.5" fill="#eab65d"/>
+
+    <!-- Hardware nodes -->
+    <rect x="70" y="14" width="44" height="30" rx="6" fill="#17303e" stroke="#7de0cd" stroke-width="2"/>
+    <text x="92" y="33" text-anchor="middle" fill="#b8ece0" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" font-weight="700">WAN</text>
+
+    <rect x="66" y="78" width="52" height="36" rx="7" fill="#1b3e47" stroke="#4fd1b5" stroke-width="2.2"/>
+    <text x="92" y="100" text-anchor="middle" fill="#ffffff" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" font-weight="700">CORE</text>
+
+    <rect x="6" y="142" width="44" height="30" rx="6" fill="#17303e" stroke="#ef6868" stroke-width="2"/>
+    <text x="28" y="161" text-anchor="middle" fill="#ffd2d2" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10" font-weight="700">WEB</text>
+
+    <rect x="134" y="142" width="44" height="30" rx="6" fill="#17303e" stroke="#4fd1b5" stroke-width="2"/>
+    <text x="156" y="161" text-anchor="middle" fill="#b8ece0" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10" font-weight="700">HOST</text>
+  </g>
+
+  <!-- Center Brand & Title -->
+  <g transform="translate(278, 72)">
+    <text x="0" y="12" fill="#4fd1b5" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" font-weight="700" letter-spacing="2.2">3D NETWORK STUDIO  ·  EXPLAINABLE ML LABORATORY</text>
+    <text x="0" y="68" fill="#ffffff" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="52" font-weight="800" letter-spacing="-0.8">PacketMind</text>
+    <text x="0" y="104" fill="#cde1e6" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="20" font-weight="500">Network Traffic Classification Using Machine Learning</text>
+
+    <!-- Status Pills -->
+    <g transform="translate(0, 132)">
+      <rect x="0" y="0" width="186" height="30" rx="15" fill="#183842" stroke="#2d5d6b" stroke-width="1.2"/>
+      <circle cx="16" cy="15" r="4.5" fill="#4fd1b5"/>
+      <text x="29" y="19" fill="#d8eef0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="12" font-weight="600">CIC-IDS2017 · 209k Flows</text>
+
+      <rect x="198" y="0" width="180" height="30" rx="15" fill="#183842" stroke="#2d5d6b" stroke-width="1.2"/>
+      <circle cx="214" cy="15" r="4.5" fill="#eab65d"/>
+      <text x="227" y="19" fill="#d8eef0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="12" font-weight="600">Saabas + Log-Odds XAI</text>
+
+      <rect x="390" y="0" width="166" height="30" rx="15" fill="#183842" stroke="#2d5d6b" stroke-width="1.2"/>
+      <circle cx="406" cy="15" r="4.5" fill="#7de0cd"/>
+      <text x="419" y="19" fill="#d8eef0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="12" font-weight="600">10k Chunked Batch</text>
+    </g>
+  </g>
+
+  <!-- Right XAI Attribution Preview Card -->
+  <g transform="translate(888, 50)">
+    <rect x="0" y="0" width="256" height="200" rx="12" fill="#0e1c26" stroke="#2b4b58" stroke-width="1.5"/>
+    <text x="16" y="26" fill="#7de0cd" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10.5" font-weight="700" letter-spacing="1.2">FEATURE ATTRIBUTION (XAI)</text>
+    <line x1="16" y1="38" x2="240" y2="38" stroke="#1f3b49" stroke-width="1"/>
+    <line x1="146" y1="48" x2="146" y2="168" stroke="#3f616a" stroke-width="1.4" stroke-dasharray="3 3"/>
+
+    <!-- Bars -->
+    <text x="16" y="68" fill="#cbd5e1" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10">Bwd Bytes</text>
+    <rect x="146" y="59" width="76" height="10" rx="4" fill="#ef6868"/>
+
+    <text x="16" y="96" fill="#cbd5e1" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10">Fwd Bytes</text>
+    <rect x="146" y="87" width="48" height="10" rx="4" fill="#ef6868"/>
+
+    <text x="16" y="124" fill="#cbd5e1" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10">Fwd Pkts</text>
+    <rect x="146" y="115" width="40" height="10" rx="4" fill="#ef6868"/>
+
+    <text x="16" y="152" fill="#cbd5e1" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10">SYN Count</text>
+    <rect x="112" y="143" width="34" height="10" rx="4" fill="#4fd1b5"/>
+
+    <text x="128" y="184" text-anchor="middle" fill="#89a7b2" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9.5">← Normal   |   Malicious →</text>
+  </g>
+</svg>
